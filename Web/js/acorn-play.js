@@ -9,15 +9,19 @@
 import * as THREE from 'three/webgpu';
 import { float, vec3, sin, pow, time, instanceIndex } from 'three/tsl';
 import { log, save, load } from '../lamp-game.js';
+import { dogChase } from './crowd-props.js';
 
 // the Diag: the block M in the middle of its walks (diag-m.js), and a box around it (tuned in-game: design §4)
 const CENTER = { x: 839.5, z: 300.5 };
-const HALF_X = 70, HALF_Z = 70;
+// the squirrel's ground: out to the four streets around the Diag, a few metres in from each one's middle (the
+// curb): S State St on the west (x ≈ 626), Church St on the east (x ≈ 1131), N University Ave on the north side
+// (z ≈ 118) and S University Ave on the south (z ≈ 518), from the street survey (city-geodata.js)
+const BOX = { minX: 631, maxX: 1126, minZ: 124, maxZ: 512 };
 const TARGET = 10;                 // acorns to a win (then on to the next TARGET)
-const SPAWN_COUNT = 12;            // ground acorns kept on the ground at once
+const SPAWN_COUNT = 24;            // ground acorns kept on the ground at once (over the whole box)
 const TREE_ACORNS = 3;             // up in each tree's branches (more than fall under it); they don't vanish
 const TREE_REGROW = 45;            // s before a taken tree acorn grows back (on another of the trees)
-const MAX_ACORN_TREES = 16;        // trees given acorns in their branches (a few, not every tree on the Diag)
+const MAX_ACORN_TREES = 24;        // trees given acorns in their branches (some, not every tree in the box)
 const DROP_RADIUS = [1.5, 4];      // a fallen acorn lands this far from its trunk (min, max)
 const PICKUP_RADIUS = 1.5;         // m
 // where Squirrel on the mode bar sets the player down: just south of the block M, facing north up the walk to the
@@ -29,8 +33,11 @@ const RESPAWN_MIN_DIST = 15;       // a fresh one drops from a tree at least thi
 const DEFAULT_TREE_H = 12;         // a tree's height when it isn't known
 const GRAVITY = 9.81;
 // as a squirrel (design §2): faster, and every follow view down at its height (tuned in-game)
-const SQUIRREL_SPEED = 1.6;                                   // times walking's top speed (8.2 m/s → ~13 m/s)
-const SQUIRREL_CHASE = { d: 2.2, h: 0.75, y: -1.05 };         // chaseDistance, chaseHeight, cameraTargetOffset.y
+const SQUIRREL_SPEED = 0.75;                                  // times walking's top speed (8.2 m/s → ~6 m/s, a real grey squirrel's dash)
+const SQUIRREL_MAX = 8;                                       // m/s, its pace capped there: an eaten acorn's boost can't push it past
+const SQUIRREL_CHASE = { d: 2.2, h: 0.75, y: -1.05 };         // chaseDistance, chaseHeight, cameraTargetOffset.y (controllers.js p.walkCam)
+const SQUIRREL_CLIMB_CAM = { d: 3.4, h: 1.1, y: -0.7 };       // up a trunk: further back, so the trunk doesn't fill the view
+const CLIMB_REACH = 0.7;                                      // m past the trunk's side that F climbs it (the trunk stops you ~0.5 m off)
 const SQUIRREL_ACTION = { side: 0.5, back: 1.4, y: 0.25, minY: 0.2, lookY: 0.35 }; // Low-Angle Action (cameras.js)
 const SQUIRREL_POV = { z: 0.35, y: 0.42 };                    // First-Person: a squirrel's eyes (cameras.js)
 
@@ -138,7 +145,7 @@ export class AcornPlay {
     this.squirrel = null;  // the squirrel the player is while playing (buildSquirrel)
   }
 
-  inBox(x, z) { return Math.abs(x - CENTER.x) <= HALF_X && Math.abs(z - CENTER.z) <= HALF_Z; }
+  inBox(x, z) { return x >= BOX.minX && x <= BOX.maxX && z >= BOX.minZ && z <= BOX.maxZ; }
 
   floor(x, z) { return this.cm.getGroundHeight(x, z, 'person'); }
 
@@ -199,7 +206,7 @@ export class AcornPlay {
       from = tr.h * 0.6;
     } else {
       for (let k = 0; k < 8; k++) {
-        x = CENTER.x + (Math.random() * 2 - 1) * HALF_X; z = CENTER.z + (Math.random() * 2 - 1) * HALF_Z;
+        x = BOX.minX + Math.random() * (BOX.maxX - BOX.minX); z = BOX.minZ + Math.random() * (BOX.maxZ - BOX.minZ);
         if (Math.hypot(x - near.x, z - near.z) >= RESPAWN_MIN_DIST) break;
       }
       from = 6;
@@ -214,25 +221,62 @@ export class AcornPlay {
   // the player as a squirrel (design §2): the person hidden (controllers.js, p.squirrel), faster (p.speedScale), kept
   // on the Diag (p.bounds), every follow view down at its height (chase fields, p.actionCam, p.pov), and the squirrel
   // drawn in their place
+  // (the Chase framing is the walking camera's target, eased to each frame by controllers.js: p.walkCam; the squirrel
+  // is drawn by controllers.js too, once the player has moved: p.squirrelBody)
   becomeSquirrel(p) {
-    this.savedCam = { d: p.chaseDistance, h: p.chaseHeight, y: p.cameraTargetOffset.y };
+    p.walkCam = SQUIRREL_CHASE;
     p.chaseDistance = SQUIRREL_CHASE.d; p.chaseHeight = SQUIRREL_CHASE.h; p.cameraTargetOffset.y = SQUIRREL_CHASE.y;
     p.actionCam = SQUIRREL_ACTION;
     p.pov = SQUIRREL_POV;
     p.speedScale = SQUIRREL_SPEED;
+    p.speedCap = SQUIRREL_MAX;
     p.squirrel = true;
-    p.bounds = { minX: CENTER.x - HALF_X, maxX: CENTER.x + HALF_X, minZ: CENTER.z - HALF_Z, maxZ: CENTER.z + HALF_Z };
+    p.bounds = { ...BOX };
     if (!this.squirrel) this.squirrel = buildSquirrel();
     this.scene.add(this.squirrel.root);
+    p.squirrelBody = { place: (pl, dt) => this.placeSquirrel(pl, dt) };
+    // the walkers' dogs chase it (crowd-props.js)
+    this.chaseTarget = { x: p.position.x, z: p.position.z, speed: 0, up: false };
+    dogChase.target = this.chaseTarget;
+    dogChase.onCatch = () => this.caught();
     this.placeSquirrel(p, 0);
+    this.shownOnce = false;
   }
 
-  // back to a person: everything becomeSquirrel changed put back
+  // back to a person: everything becomeSquirrel changed put back (the walking camera eases back on its own)
   becomePerson(p) {
-    if (this.savedCam) { p.chaseDistance = this.savedCam.d; p.chaseHeight = this.savedCam.h; p.cameraTargetOffset.y = this.savedCam.y; }
-    this.savedCam = null;
-    delete p.actionCam; delete p.pov; delete p.speedScale; delete p.squirrel; delete p.bounds;
+    if (p.climbing) this.cm.leaveTrunk(p, false); // never left up a tree
+    delete p.walkCam; delete p.actionCam; delete p.pov; delete p.speedScale; delete p.speedCap;
+    delete p.squirrel; delete p.bounds; delete p.squirrelBody;
+    dogChase.target = null; dogChase.onCatch = null;
     this.squirrel?.root.removeFromParent();
+  }
+
+  // the Diag tree whose trunk the player is up against, or -1
+  treeNear(x, z) {
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < this.trees.length; i++) {
+      const t = this.trees[i], d = Math.hypot(t.x - x, t.z - z) - t.r;
+      if (d < CLIMB_REACH && d < bestD) { best = i; bestD = d; }
+    }
+    return best;
+  }
+
+  // what F does as a squirrel now: up the trunk it's against, or off the one it's on (main.js getInNow / getInOrOut)
+  fWord() {
+    const p = this.cm.entities.person;
+    if (p.climbing) return 'Jump off';
+    return this.treeNear(p.position.x, p.position.z) >= 0 ? 'Climb' : '';
+  }
+  pressF() {
+    const p = this.cm.entities.person;
+    if (p.climbing) { this.cm.leaveTrunk(p, true); return; }
+    const i = this.treeNear(p.position.x, p.position.z);
+    if (i < 0) return;
+    const t = this.trees[i];
+    p.climbing = { x: t.x, z: t.z, r: t.r, angle: Math.atan2(p.position.z - t.z, p.position.x - t.x), y: p.position.y, top: this.floor(t.x, t.z) + t.h * 0.6 };
+    this.notice('Climbing! Forward up, back down, ←/→ round the trunk, F or Space to jump off', 3);
+    log(`[acorns] climbing a ${t.h.toFixed(0)} m tree`);
   }
 
   // the squirrel where the player is, facing their way: the body bobbing, the legs running and the tail swaying, all
@@ -241,7 +285,11 @@ export class AcornPlay {
     const sq = this.squirrel;
     sq.root.visible = this.cameraSystem?.activePresetId !== 'pov';
     sq.root.position.copy(p.position);
+    // up a trunk: turned head-up, belly to the bark (heading faces the trunk; then pitched back a quarter turn)
+    sq.root.rotation.order = 'YXZ';
     sq.root.rotation.y = p.heading;
+    sq.root.rotation.x = p.climbing ? -Math.PI / 2 : 0;
+    if (!this.shownOnce) { this.shownOnce = true; log(`[acorns] squirrel drawn at ${p.position.x.toFixed(1)}, ${p.position.y.toFixed(1)}, ${p.position.z.toFixed(1)}, visible: ${sq.root.visible}, in the scene: ${!!sq.root.parent}`); }
     const run = Math.min(1, Math.abs(p.speed || 0) / 8);
     this.gait = (this.gait || 0) + dt * (4 + 14 * run);
     const g = this.gait;
@@ -258,10 +306,13 @@ export class AcornPlay {
     if (this.cm.activeMode !== 'person') { this.quit(); return; }
     // taken somewhere else (the map, a landmark's teleport): a person again there, not pulled back to the Diag
     const at = this.cm.entities.person.position;
-    if (Math.abs(at.x - CENTER.x) > HALF_X + 30 || Math.abs(at.z - CENTER.z) > HALF_Z + 30) { this.quit(); return; }
+    if (at.x < BOX.minX - 30 || at.x > BOX.maxX + 30 || at.z < BOX.minZ - 30 || at.z > BOX.maxZ + 30) { this.quit(); return; }
     this.t += dt;
     const p = this.cm.entities.person, pp = p.position;
-    this.placeSquirrel(p, dt);
+    p.walkCam = p.climbing ? SQUIRREL_CLIMB_CAM : SQUIRREL_CHASE;
+    const ct = this.chaseTarget;
+    ct.x = pp.x; ct.z = pp.z; ct.speed = Math.abs(p.speed || 0); ct.up = !!p.climbing;
+    if (this.caughtCool > 0) this.caughtCool -= dt;
     const { nut, cap } = this.meshes;
     for (let i = 0; i < CAP; i++) {
       const s = this.slots[i];
@@ -301,6 +352,16 @@ export class AcornPlay {
     if (this.lap >= TARGET) { this.win(); return; }
     const lines = ['Nom!', 'Got one!', 'Stashed it!', 'Acorn!'];
     this.notice(`${lines[this.count % lines.length]} ${this.lap} / ${TARGET}`, 2);
+  }
+
+  // a dog got to the squirrel (crowd-props.js): it drops an acorn (one off the count toward the next win)
+  caught() {
+    if (!this.active || this.caughtCool > 0) return;
+    this.caughtCool = 3;
+    const lost = this.lap > 0;
+    if (lost) this.lap--;
+    this.notice(lost ? `Woof! A dog caught you and you dropped an acorn. ${this.lap} / ${TARGET}` : 'Woof! A dog caught you!', 2.5);
+    log(`[acorns] caught by a dog${lost ? ', an acorn dropped' : ''}`);
   }
 
   // every TARGET acorns: its time, and the best kept; then on to the next TARGET, still a squirrel

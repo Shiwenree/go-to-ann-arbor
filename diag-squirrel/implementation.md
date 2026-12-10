@@ -26,11 +26,12 @@ The step-by-step build plan for [`design.md`](design.md). Each step lists what t
 | 3 | Find the Diag's trees | Claude | ✅ done, tested |
 | 4 | Spawn acorns: ground and tree, glimmer | Claude | ✅ done, tested (glimmer: check in-game) |
 | 5 | Pickup, count, lifetime, blink, respawn | Claude | ✅ done, tested |
-| 6 | Invisible walls | Claude | ✅ done (check in-game; box size still a guess) |
+| 6 | Invisible walls, out to the four streets | Claude | ✅ done (check in-game) |
 | 7 | Squirrel speed and Chase camera | Claude | ✅ done (check in-game) |
 | 8 | Action and First-Person cameras | Claude | ✅ done (check in-game) |
 | 9 | Squirrel model, hide the human | Claude | ✅ done (check in-game) |
-| 10 | Climbing | | ⬜ |
+| 10 | Climbing | Claude | ✅ done (check in-game) |
+| 10b | Dogs chase the squirrel | Claude | ✅ done (check in-game) |
 | 11 | Mode on the mode bar, wins every 10, best time | Claude | ✅ done (check in-game) |
 | 12 | Inventory (cheeks), knockdown spill | | ⬜ |
 | 13 | Eat (Y): speed boost | | ⬜ |
@@ -132,6 +133,14 @@ The step-by-step build plan for [`design.md`](design.md). Each step lists what t
 - Tree acorns grow back 45 s after they're taken, up another acorn tree, so the trees never run dry.
 
 **Check:** the 10th acorn shows the win and you stay a squirrel. The 20th shows another win, with the best time compared.
+
+## Changes since steps 1–11 (2026-12-10)
+- **Bigger area:** the walls now run out to the four streets around the Diag: S State St (west, x 631), Church St (east, x 1126), N University (z 124) and S University (z 512), a few metres in from each street's centre line (from `city-geodata.js`). There are 24 ground acorns over the whole area, and up to 24 acorn trees.
+- **Speed capped:** the squirrel runs at 0.75× walking speed (about 6 m/s), with a hard cap of 8 m/s (`p.speedCap`) that even a boost can't pass. Climbing goes 3 m/s.
+- **Squirrel drawn by `controllers.js`:** `poseCharacters()` calls `p.squirrelBody.place()` after the player has moved, right where the person would be drawn. The console logs `[acorns] squirrel drawn at …` once.
+- **Chase camera fix:** the walking code eased the camera back to the walking framing every frame, which undid the squirrel's low camera. It now eases toward `p.walkCam` when that's set.
+- **Climbing (step 10):** F at a trunk (within 0.7 m of its side) climbs (`acorns.pressF()`). Forward goes up, back goes down, ←/→ go round the trunk, and F or Space jumps off. Coming all the way down steps you off. This is handled by `controllers.js` `climbStep()` and `leaveTrunk()`. The squirrel turns head-up on the trunk, and the Chase camera pulls back to `SQUIRREL_CLIMB_CAM`.
+- **Dogs (10b):** walkers' dogs (`crowd-props.js` `dogChase`) chase a running squirrel within 9 m, at 6.8 m/s, for up to 7 s, and at most 35 m from their owner. Up a tree you're safe, and the dog waits at the foot. If it catches you, you lose an acorn from the count toward the next win. Then it goes back to its owner and rests for 20 s. While you're a squirrel, more walkers near the Diag have dogs (`pedestrian-system.js` `dressFor`).
 
 ## 12. Inventory (cheeks), knockdown spill
 - `stash` (max 5), saved as `acornStash`. Full cheeks block pickup. Getting knocked down spills them as ground acorns (design §2c).

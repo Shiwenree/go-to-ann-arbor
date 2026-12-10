@@ -8,7 +8,7 @@ import { createPedestrianRoutes } from './pedestrian-routes.js';
 import { PersonCrowd, PersonRig, PEDESTRIAN_DIVE_DURATION, PERSON_STYLE } from './pedestrians.js';
 import { groundHeight, groundUnderStreets, walkTop } from './terrain.js';
 import { LIFE, patiosOpen, mild } from './street-life.js';
-import { createUmbrellas, createDogs } from './crowd-props.js';
+import { createUmbrellas, createDogs, dogChase } from './crowd-props.js';
 
 // Local pedestrian population: connected walks, curb queues, conversations, keeping out of each other's way and player
 // avoidance.
@@ -316,7 +316,9 @@ function createPedestrianSystem(network, { player, player2 = null, nearEdges, ne
     if (dogs && !p.seat && p.speed < 2 && dogs.available) {
       const dogHour = (h >= 6.5 && h < 9.5) || (h >= 16.5 && h < 20.5) ? 1 : h >= 9.5 && h < 16.5 ? 0.4 : 0.1;
       const where = p.trail ? (p.route?.chain && trailBase(p.route) && p.route.park ? (b2b ? 0.3 : 0.2) : 0.06) : home ? 0.16 : 0.03;
-      if (Math.random() < where * dogHour * (LIFE.rain || LIFE.snow ? 0.5 : 1)) {
+      // (Lamp: with a squirrel on the Diag, acorn-play.js, more of the walkers there have a dog out to chase it)
+      const squirrelOut = dogChase.target && Math.hypot(x - DIAG.x, z - DIAG.z) < 320 ? 0.45 : 0;
+      if (Math.random() < Math.max(where * dogHour, squirrelOut) * (LIFE.rain || LIFE.snow ? 0.5 : 1)) {
         p.dog = dogs.take(Math.random());
         if (p.dog) p.speed = Math.min(p.speed, 1.12 + Math.random() * 0.18);
       }

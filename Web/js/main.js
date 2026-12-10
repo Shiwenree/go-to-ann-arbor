@@ -1701,7 +1701,7 @@ async function initApp() {
     if (p.onBus) return 'Get off';
     if (golf.active) return 'Stop golfing';
     if (fishing.active) return 'Stop fishing';
-    if (acorns.active) return ''; // a squirrel gets into nothing (it leaves by the mode bar)
+    if (acorns.active) return acorns.fWord(); // a squirrel climbs trees, and gets into nothing (it leaves by the mode bar)
     if (p.swing) return 'Jump off';
     if (!p.sitting && teeToPlay(p) >= 0) return 'Play golf';
     if (!p.sitting && spotToFish(p) >= 0) return 'Fish';
@@ -2198,7 +2198,7 @@ async function initApp() {
     if (was === 'person' && golf.active) { golf.quit(); return; }
     if (was === 'person' && fishing.active) { fishing.quit(); return; }
     // Diag Squirrel: a squirrel gets into nothing (it climbs trees: design §2b); it leaves by the mode bar
-    if (was === 'person' && acorns.active) return;
+    if (was === 'person' && acorns.active) { acorns.pressF(); return; }
     if (was === 'person' && !p.sitting && !p.swing && !p.fallen && !p.chute && !p.onBus) {
       const tee = teeToPlay(p);
       if (tee >= 0) { golf.start(tee); return; }

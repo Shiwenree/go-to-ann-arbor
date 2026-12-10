@@ -26,6 +26,14 @@ function instanced(geo, mat, max, name) {
   return m;
 }
 
+// Lamp: Diag Squirrel (acorn-play.js). The squirrel the player is, for a walker's dog to chase: `target` is
+// { x, z, speed, up } (up: it's up a tree) while they're one, else null; `onCatch()` when a dog gets to it. A dog
+// within CHASE_NOTICE of the squirrel running by breaks off its owner and goes after it, a little slower than the
+// squirrel can run, for CHASE_TIME at most (or until it's CHASE_LEASH from its owner); up a tree, the squirrel's
+// safe, and the dog waits at the foot. Then it trots back to heel, and leaves squirrels be for CHASE_REST.
+export const dogChase = { target: null, onCatch: null };
+const CHASE_NOTICE = 9, CHASE_SPEED = 6.8, CHASE_TIME = 7, CHASE_LEASH = 35, CHASE_REST = 20, HEEL_SPEED = 4;
+
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _one = new THREE.Vector3(1, 1, 1);
 const _q2 = new THREE.Quaternion(), _x = new THREE.Vector3(1, 0, 0);
@@ -174,6 +182,7 @@ function createDogs(max) {
       if (!d) return null;
       d.breed = pickBreed(pick);
       d.placed = false;
+      d.chase = 0; d.back = false; d.rest = 0;
       return d;
     },
     release(d) { if (d) free.push(d); },
@@ -183,14 +192,40 @@ function createDogs(max) {
     step(d, dt, ox, oz, fx, fz, ground, draw, hand, side = 1) {
       const s = d.breed.scale, out = (side < 0 ? 0.5 : 0.62) * Math.max(0.8, s) * side;
       const tx = ox + fz * out + fx * 0.45, tz = oz - fx * out + fz * 0.45;
-      if (!d.placed || (d.x - tx) ** 2 + (d.z - tz) ** 2 > 36) {
-        d.x = tx; d.z = tz; d.vx = d.vz = 0; d.yaw = Math.atan2(fx, fz); d.placed = true;
+      // (Lamp: a squirrel running by: after it, dogChase above)
+      const sq = dogChase.target;
+      if (d.rest > 0) d.rest -= dt;
+      if (sq && d.placed && !(d.chase > 0) && !(d.rest > 0) && !d.back && !sq.up && sq.speed > 2.5 &&
+        (sq.x - d.x) ** 2 + (sq.z - d.z) ** 2 < CHASE_NOTICE * CHASE_NOTICE) d.chase = CHASE_TIME;
+      if (d.chase > 0 && (!sq || (d.chase -= dt) <= 0 || (d.x - ox) ** 2 + (d.z - oz) ** 2 > CHASE_LEASH * CHASE_LEASH)) {
+        d.chase = 0; d.back = true; d.rest = CHASE_REST;
       }
-      // a critically damped follow: catches up when the owner speeds up, settles when they stop
-      const k = 14, c = 2 * Math.sqrt(k);
-      d.vx += ((tx - d.x) * k - d.vx * c) * dt;
-      d.vz += ((tz - d.z) * k - d.vz * c) * dt;
-      d.x += d.vx * dt; d.z += d.vz * dt;
+      // running at a point at its own pace, slowing to stop `stop` short of it
+      const runAt = (px, pz, pace, stop) => {
+        const dx = px - d.x, dz = pz - d.z, dist = Math.hypot(dx, dz);
+        const v = dist > stop ? pace : 0, a = Math.min(1, dt * 5);
+        d.vx += ((dist > 1e-3 ? dx / dist * v : 0) - d.vx) * a;
+        d.vz += ((dist > 1e-3 ? dz / dist * v : 0) - d.vz) * a;
+        d.x += d.vx * dt; d.z += d.vz * dt;
+        return dist;
+      };
+      if (d.chase > 0) {
+        // up a tree it waits at the foot; on the ground, caught when it gets to it
+        const dist = runAt(sq.x, sq.z, CHASE_SPEED, sq.up ? 1.3 : 0);
+        if (!sq.up && dist < 0.7) { d.chase = 0; d.back = true; d.rest = CHASE_REST; dogChase.onCatch?.(); }
+      } else if (d.back) {
+        // trotting back to its owner, then at heel again
+        if (runAt(tx, tz, HEEL_SPEED, 0) < 1.2) d.back = false;
+      } else {
+        if (!d.placed || (d.x - tx) ** 2 + (d.z - tz) ** 2 > 36) {
+          d.x = tx; d.z = tz; d.vx = d.vz = 0; d.yaw = Math.atan2(fx, fz); d.placed = true;
+        }
+        // a critically damped follow: catches up when the owner speeds up, settles when they stop
+        const k = 14, c = 2 * Math.sqrt(k);
+        d.vx += ((tx - d.x) * k - d.vx * c) * dt;
+        d.vz += ((tz - d.z) * k - d.vz * c) * dt;
+        d.x += d.vx * dt; d.z += d.vz * dt;
+      }
       const speed = Math.hypot(d.vx, d.vz);
       if (speed > 0.15) {
         const want = Math.atan2(d.vx, d.vz);
