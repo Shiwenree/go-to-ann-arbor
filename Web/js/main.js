@@ -1636,7 +1636,9 @@ async function initApp() {
   const orbit = { keys: ['Drag'], pad: [STICK.RIGHT], does: 'Orbit' };
   const controlHints = {
     person: [{ keys: ['KeyW', 'KeyS'], does: 'Walk' }, { keys: ['KeyA', 'KeyD'], does: 'Turn' },
-      { pad: [STICK.LEFT], does: 'Walk' }, { keys: ['Space'], pad: [BUTTON.A], does: 'Jump' }, orbit, { keys: ['KeyR'], pad: [BUTTON.RIGHT], does: 'Music' }],
+      { pad: [STICK.LEFT], does: 'Walk' }, { keys: ['Space'], pad: [BUTTON.A], does: 'Jump' }, orbit, { keys: ['KeyR'], pad: [BUTTON.RIGHT], does: 'Music' },
+      // Diag Squirrel's acorns (acorn-play.js hintFor): shown only when there's one to eat, bury or dig up
+      { keys: ['KeyY'], does: 'Eat acorn', acorn: 'eat' }, { keys: ['KeyU'], does: 'Bury acorn', acorn: 'bury' }],
     car: [{ keys: ['KeyW', 'KeyS'], pad: [TRIGGER.RT, TRIGGER.LT], does: 'Drive' },
       { keys: ['KeyA', 'KeyD'], pad: [STICK.LEFT], does: 'Steer' }, { keys: ['Space'], pad: [BUTTON.A], does: 'Handbrake' },
       { keys: ['KeyG'], pad: [BUTTON.UP], does: 'Launch boat', boat: true },
@@ -1783,7 +1785,7 @@ async function initApp() {
     if (mode === 'person' && fishing.active) mode = 'fishing';
     if (mode === 'person' && controllerManager.entities.person.swing) mode = 'swing';
     const pad = on.kind === 'controller';
-    const items = (controlHints[mode] || []).filter((hint) => (pad ? hint.pad : hint.keys) && !(hint.getIn && !getInWords) && !(hint.siren && !sirenCan()) && !(hint.boat && !towWords)).map((hint) => {
+    const items = (controlHints[mode] || []).filter((hint) => (pad ? hint.pad : hint.keys) && !(hint.getIn && !getInWords) && !(hint.siren && !sirenCan()) && !(hint.boat && !towWords) && !(hint.acorn && !acorns.hintFor(hint.acorn))).map((hint) => {
       const item = document.createElement('span');
       item.className = 'hint';
       for (const what of pad ? hint.pad : hint.keys) {
@@ -1798,7 +1800,7 @@ async function initApp() {
       }
       const words = document.createElement('span');
       words.className = 'hint-label';
-      words.textContent = hint.getIn ? getInWords : hint.getOut && jumpOut ? 'Jump out' : hint.boat ? towWords : hint.getOut && boatLoad ? 'Load the boat'
+      words.textContent = hint.acorn ? acorns.hintFor(hint.acorn) : hint.getIn ? getInWords : hint.getOut && jumpOut ? 'Jump out' : hint.boat ? towWords : hint.getOut && boatLoad ? 'Load the boat'
         : hint.siren && controllerManager.entities.car.sirenKind === 'beacon' ? 'Strobes' : hint.does;
       item.appendChild(words);
       return item;
@@ -1816,7 +1818,8 @@ async function initApp() {
       const b = document.querySelector(sel)?.getBoundingClientRect();
       return b && b.width > 0 && b.right > r.left - 12 && b.left < r.right + 12 && b.bottom > r.top && b.top < r.bottom;
     };
-    elControlsHint.classList.toggle('hints-off', hits('.hud-bottom-left') || hits('.hud-bottom-right') || r.left < 0 || r.right > window.innerWidth);
+    // (a column over the gauge on the right: off where it would reach the mode bar or run off the top)
+    elControlsHint.classList.toggle('hints-off', hits('.hud-bottom-left') || hits('.hud-bottom-center') || r.top < 70 || r.left < 0);
   }
 
   // The keys named on the HUD's buttons (data-key, a key's code) and, with a controller, the button that does the same
@@ -3077,6 +3080,13 @@ async function initApp() {
         break;
       case 'KeyB':
         audioSystem.honk(controllerManager.getActiveEntity());
+        break;
+      // Diag Squirrel's acorns (acorn-play.js): Y eats one, U buries one or digs one up, on foot
+      case 'KeyY':
+        acorns.eat();
+        break;
+      case 'KeyU':
+        acorns.buryOrDig();
         break;
       case 'KeyG':
         towHold.key = true;

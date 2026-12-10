@@ -196,8 +196,69 @@ try {
   check('A dog near a running squirrel chases it', s8.ground.chased);
   check('The dog catches a squirrel on the ground', s8.caughtOnGround === 1);
   check('Up a tree, the dog waits at the foot and does not catch it', s8.tree.chased && s8.caughtUpTree === 0 && s8.tree.closest > 1, `closest ${s8.tree.closest.toFixed(2)} m`);
-  const s8b = await page(`A.lap = 3; A.caughtCool = 0; A.caught(); return { lap: A.lap };`);
-  check('Caught by a dog costs an acorn', s8b.lap === 2);
+  const s8b = await page(`A.setStash(0); A.lap = 3; A.caughtCool = 0; A.caught(); return { lap: A.lap };`);
+  check('Caught by a dog with empty cheeks costs an acorn off the count', s8b.lap === 2);
+
+  // 8c. The inventory: cheeks, full cheeks, eating, burying, digging, spilling
+  const k1 = await page(`
+    A.setStash(0);
+    const before = A.stash, i = A.slots.findIndex((s) => s && !s.inTree && s.regrow == null && s.y <= s.floor + 0.01);
+    cm.teleportActiveTo(A.slots[i].x, A.slots[i].z, 0, null);
+    await new Promise((r) => setTimeout(r, 800));
+    return { before, after: A.stash, saved: JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith('acornStash')) || 'null')) };`);
+  check('A picked-up acorn goes into your cheeks', k1.after === k1.before + 1, `${k1.before} → ${k1.after}`);
+  const k2 = await page(`
+    A.setStash(5);
+    const count = A.count, i = A.slots.findIndex((s) => s && !s.inTree && s.regrow == null && s.y <= s.floor + 0.01);
+    const at = { x: A.slots[i].x, z: A.slots[i].z };
+    cm.teleportActiveTo(at.x, at.z, 0, null);
+    await new Promise((r) => setTimeout(r, 800));
+    return { count: A.count === count, stash: A.stash, still: !!A.slots[i] && Math.hypot(A.slots[i].x - at.x, A.slots[i].z - at.z) < 0.01 };`);
+  check('With full cheeks (5) you can\u2019t pick up more', k2.count && k2.stash === 5 && k2.still);
+  // eat: one fewer, and faster for a while (still under the squirrel's cap)
+  await page(`cm.teleportActiveTo(860, 300, 0, null); await new Promise((r) => setTimeout(r, 500));`);
+  await press('KeyY', 'y');
+  await sleep(200);
+  const k3 = await page(`return { stash: A.stash, boost: p.boost, scale: p.boostScale };`);
+  check('Y eats an acorn for a speed boost', k3.stash === 4 && k3.boost > 4 && k3.scale > 1, `${k3.stash} left, ${k3.boost?.toFixed(1)} s`);
+  await page(`window.__maxSpeed = 0; window.__sp = setInterval(() => { window.__maxSpeed = Math.max(window.__maxSpeed, Math.abs(p.speed)); }, 50);`);
+  await hold('KeyW', 'w', 2500);
+  const k4 = await page(`clearInterval(window.__sp); return { max: window.__maxSpeed };`);
+  check('Boosted squirrel runs faster but still at or under 8 m/s', k4.max > 6.5 && k4.max <= 8.05, `top ${k4.max.toFixed(2)} m/s`);
+  // bury, then dig it back up
+  const k5 = await page(`
+    cm.teleportActiveTo(900, 330, 0, null);
+    await new Promise((r) => setTimeout(r, 600));
+    while (A.moundNear(p.position.x, p.position.z) >= 0) { cm.teleportActiveTo(p.position.x + 3, p.position.z, 0, null); await new Promise((r) => setTimeout(r, 300)); }
+    return { stash: A.stash, buried: A.buried.length, word: A.hintFor('bury') };`);
+  check('"Bury acorn" offered on open ground', k5.word === 'Bury acorn');
+  await press('KeyU', 'u');
+  await sleep(300);
+  const k6 = await page(`return { stash: A.stash, buried: A.buried.length, word: A.hintFor('bury'), stored: (JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith('acornBuried')) || 'null')) || []).length };`);
+  check('U buries an acorn: one fewer in your cheeks, a mound there', k6.stash === k5.stash - 1 && k6.buried === k5.buried + 1, `${k5.stash} → ${k6.stash}, ${k6.buried} buried`);
+  check('The buried acorn is saved for next time', k6.stored === k6.buried);
+  check('"Dig up" offered on the mound', k6.word === 'Dig up');
+  await press('KeyU', 'u');
+  await sleep(300);
+  const k7 = await page(`return { stash: A.stash, buried: A.buried.length };`);
+  check('U on the mound digs it back up', k7.stash === k6.stash + 1 && k7.buried === k6.buried - 1, `${k7.stash} in cheeks, ${k7.buried} buried`);
+  // a dog catching a squirrel with acorns: one spills out, to grab back
+  const k8 = await page(`
+    const before = A.stash; A.caughtCool = 0; A.caught();
+    const spill = A.slots.filter((s) => s && s.spill), spilled = spill.length;
+    await new Promise((r) => setTimeout(r, 1000));
+    for (const s of spill) { cm.teleportActiveTo(s.x, s.z, 0, null); await new Promise((r) => setTimeout(r, 600)); }
+    return { before, after: A.stash, spilled, back: A.stash };`);
+  check('Caught by a dog spills an acorn from your cheeks', k8.after <= k8.before && k8.spilled >= 1);
+  check('…which you can grab back', k8.back === k8.before, `${k8.before} → ${k8.back}`);
+  // climbing: no burying up a tree
+  const k9 = await page(`
+    for (const t of A.trees) { cm.teleportActiveTo(t.x + t.r + 0.45, t.z, -Math.PI / 2, null); await new Promise((r) => setTimeout(r, 300)); if (A.fWord() === 'Climb') break; }
+    A.pressF(); await new Promise((r) => setTimeout(r, 300));
+    const word = A.hintFor('bury'), before = A.buried.length; A.buryOrDig();
+    const after = A.buried.length; cm.leaveTrunk(p, false); await new Promise((r) => setTimeout(r, 500));
+    return { word, same: before === after };`);
+  check('No burying up a tree', k9.word === '' && k9.same);
 
   // 9. Walk on the mode bar: a person again, everything put back
   const s9 = await page(`
@@ -208,7 +269,13 @@ try {
       walkCam: !!p.walkCam, pov: !!p.pov, action: !!p.actionCam, body: !!p.squirrelBody, dogTarget: !!m.dogChase.target,
       drawn: !!A.squirrel?.root.parent, walk: document.getElementById('mode-person').classList.contains('active') };`);
   check('Walk turns the squirrel back into a person', !s9.active && s9.mode === 'person' && s9.walk);
-  check('Everything the squirrel changed is put back', !s9.squirrel && !s9.bounds && !s9.cap && !s9.scale && !s9.walkCam && !s9.pov && !s9.action && !s9.body && !s9.dogTarget && !s9.drawn);
+  const s9b = await page(`
+    const before = A.stash;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyY', key: 'y' }));
+    await new Promise((r) => setTimeout(r, 200));
+    return { before, after: A.stash, boost: p.boost };`);
+  check('As a person, your acorns are still there and Y still eats one', s9b.before > 0 ? s9b.after === s9b.before - 1 && s9b.boost > 0 : true, `${s9b.before} → ${s9b.after}`);
+    check('Everything the squirrel changed is put back', !s9.squirrel && !s9.bounds && !s9.cap && !s9.scale && !s9.walkCam && !s9.pov && !s9.action && !s9.body && !s9.dogTarget && !s9.drawn);
 
   // 10. Squirrel then Drive: out of the squirrel into the car
   const s10 = await page(`

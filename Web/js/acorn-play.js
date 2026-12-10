@@ -4,6 +4,11 @@
 // it) and a fresh one drops somewhere else. More sit up in the trees' branches for the squirrel that climbs, and grow
 // back a while after they're taken. Every TARGET acorns is a win: its time, and the best time kept (`acornBest`).
 //
+// The acorns picked up go into your cheeks (`acornStash`, at most CHEEK_MAX, kept between visits), as a squirrel or a
+// person: Y eats one for a few seconds' speed (eat), U buries one at your feet, a little mound (`acornBuried`, kept
+// between visits), or digs one up again (buryOrDig). With full cheeks you can't pick up more: bury some. Knocked down,
+// or caught by a dog, they spill out on the ground around you, to grab again before they're gone (spill).
+//
 // The trees are the ones the town draws (street-details.js / trees.js `treeField.obstacles()`: each planted trunk's
 // x, z, its radius and height), so the acorns fall from trunks the player can see.
 import * as THREE from 'three/webgpu';
@@ -46,7 +51,13 @@ const SQUIRREL_POV_CLIMB = { z: -0.8, y: 0.35 };              // up a trunk: the
 
 // the acorn, a little bigger than life so it reads from the walking camera: a nut and its cap
 const NUT_R = 0.09;
-const CAP = SPAWN_COUNT + TREE_ACORNS * MAX_ACORN_TREES;
+// the inventory (design §2c)
+const CHEEK_MAX = 5;               // acorns you can carry; fewer than TARGET, so you bury along the way
+const BOOST_SECS = 6;              // s of speed from one eaten acorn
+const BOOST_SCALE = 1.5;           // times your top speed while it lasts (a squirrel's still capped at SQUIRREL_MAX)
+const BURIED_MAX = 30;             // buried at once (each a mound, kept between visits)
+const SPILL0 = SPAWN_COUNT + TREE_ACORNS * MAX_ACORN_TREES; // the slots after the trees': acorns spilled from your cheeks
+const CAP = SPILL0 + CHEEK_MAX;
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
@@ -75,6 +86,37 @@ function buildAcornMeshes() {
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   }
   return { nut, cap };
+}
+
+// A squirrel's tail in one piece: a tube along an S-curve from the rump up behind it and curling forward over its
+// back, thin at the root, bushiest two-thirds of the way along and coming to a soft point; its surface pulled in and
+// out ring by ring and around each ring (fixed random tufts), flat-shaded, so it reads as spiky fur, not a smooth sausage
+function fluffyTail() {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.02, -0.02), new THREE.Vector3(0, 0.12, -0.15), new THREE.Vector3(0, 0.3, -0.19),
+    new THREE.Vector3(0, 0.46, -0.11), new THREE.Vector3(0, 0.55, 0.03), new THREE.Vector3(0, 0.52, 0.15)
+  ]);
+  const SEG = 56, RAD = 22;
+  const geo = new THREE.TubeGeometry(curve, SEG, 1, RAD, false);
+  const pos = geo.attributes.position, c = new THREE.Vector3(), v = new THREE.Vector3();
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const tuft = [];
+  for (let i = 0; i <= SEG; i++) { tuft.push([]); for (let j = 0; j < RAD; j++) tuft[i].push(0.8 + rnd() * 0.35 + (j % 2 ? 0.1 : -0.04)); }
+  for (let i = 0; i <= SEG; i++) {
+    const t = i / SEG;
+    curve.getPointAt(t, c);
+    // its girth along it: thin at the root, full past the middle, a soft tip
+    const r = 0.025 + 0.068 * Math.sin(Math.PI * Math.min(1, 0.12 + t * 0.95)) * (1 - Math.pow(t, 8));
+    for (let j = 0; j <= RAD; j++) {
+      const k = i * (RAD + 1) + j;
+      v.fromBufferAttribute(pos, k).sub(c);
+      v.multiplyScalar(r * (i === 0 || i === SEG ? 0.6 : tuft[i][j % RAD])).add(c);
+      pos.setXYZ(k, v.x, v.y, v.z);
+    }
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 // The squirrel the player is while playing, from simple shapes, its nose along +z (the way the player faces) and its
@@ -120,14 +162,26 @@ function buildSquirrel() {
     body.add(hip);
     legs.push(hip);
   }
-  // the tail: balls along a curve from the rump, up behind it and curling forward over the back
+  // the tail: one bushy piece, up from the rump behind it and curling forward over the back (fluffyTail)
   const tail = new THREE.Group();
   tail.position.set(0, 0.22, -0.24);
-  for (const [y, z, r] of [[0.03, -0.06, 0.07], [0.14, -0.13, 0.095], [0.28, -0.13, 0.11], [0.41, -0.07, 0.11], [0.49, 0.03, 0.09], [0.51, 0.12, 0.065]]) {
-    tail.add(part(light, 0, y, z, r, r, r * 1.1));
-  }
+  const tailMesh = new THREE.Mesh(fluffyTail(), new THREE.MeshStandardNodeMaterial({ color: 0x9c7a55, roughness: 1, flatShading: true }));
+  tailMesh.castShadow = true;
+  tail.add(tailMesh);
   body.add(tail);
   return { root, body, legs, tail };
+}
+
+// a buried acorn's mound: a low dome of turned earth, a bit over a palm across
+function buildMounds() {
+  const geo = new THREE.SphereGeometry(0.22, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2);
+  geo.scale(1, 0.4, 1);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardNodeMaterial({ color: 0x4a3524, roughness: 1 }), BURIED_MAX);
+  mesh.name = 'BuriedAcorns';
+  mesh.frustumCulled = false;
+  mesh.receiveShadow = true;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  return mesh;
 }
 
 export class AcornPlay {
@@ -146,6 +200,136 @@ export class AcornPlay {
     this.best = load('acornBest') || null; // the fastest TARGET acorns, in s
     this.meshes = null;
     this.squirrel = null;  // the squirrel the player is while playing (buildSquirrel)
+    // the inventory: in your cheeks, and buried about town as mounds (design §2c)
+    this.stash = Math.max(0, Math.min(CHEEK_MAX, load('acornStash') || 0));
+    this.buried = (load('acornBuried') || []).filter((b) => Number.isFinite(b?.x) && Number.isFinite(b?.z)).slice(0, BURIED_MAX);
+    this.mounds = buildMounds();
+    scene.add(this.mounds);
+    this.drawMounds();
+    this.wasFallen = false;
+    this.hintAt = 0; this.hintKey = '';
+  }
+
+  // ---- the inventory: cheeks, eating, burying (design §2c) ----
+
+  setStash(n) {
+    this.stash = Math.max(0, Math.min(CHEEK_MAX, n));
+    save('acornStash', this.stash);
+    this.onChange();
+  }
+
+  // on foot, on the ground: where you can eat, bury and dig (not up a tree, swimming, sat down, on a swing or the bus)
+  onFoot(ground) {
+    const p = this.cm.entities.person;
+    if (this.cm.activeMode !== 'person' || p.fallen || p.onBus || p.chute) return false;
+    return !ground || !(p.climbing || p.swimming || p.sitting || p.swing || p.jumping);
+  }
+
+  // Y: one acorn eaten, for BOOST_SECS of speed (controllers.js maxSpeed reads p.boost, p.boostScale)
+  eat() {
+    if (!this.onFoot(false)) return;
+    if (this.stash <= 0) { this.notice('No acorns in your cheeks', 1.5); return; }
+    const p = this.cm.entities.person;
+    p.boost = BOOST_SECS; p.boostScale = BOOST_SCALE;
+    this.setStash(this.stash - 1);
+    this.notice(`Crunch! Speed boost · 🌰 ${this.stash} / ${CHEEK_MAX}`, 2);
+    log(`[acorns] ate one: a ${BOOST_SECS} s boost, ${this.stash} left`);
+  }
+
+  // the buried acorn within reach, or -1
+  moundNear(x, z) {
+    let best = -1, bestD = PICKUP_RADIUS;
+    for (let i = 0; i < this.buried.length; i++) {
+      const d = Math.hypot(this.buried[i].x - x, this.buried[i].z - z);
+      if (d < bestD) { best = i; bestD = d; }
+    }
+    return best;
+  }
+
+  // U: dig up the acorn buried here, or bury one from your cheeks at your feet
+  buryOrDig() {
+    if (!this.onFoot(true)) return;
+    const pp = this.cm.entities.person.position;
+    const m = this.moundNear(pp.x, pp.z);
+    if (m >= 0) {
+      if (this.stash >= CHEEK_MAX) { this.notice('Cheeks full! Eat or bury one first', 1.5); return; }
+      this.buried.splice(m, 1);
+      save('acornBuried', this.buried);
+      this.drawMounds();
+      this.setStash(this.stash + 1);
+      this.notice(`Found one! 🌰 ${this.stash} / ${CHEEK_MAX}`, 2);
+      log(`[acorns] dug one up: ${this.buried.length} still buried`);
+      return;
+    }
+    if (this.stash <= 0) { this.notice('No acorns to bury', 1.5); return; }
+    if (this.buried.length >= BURIED_MAX) { this.notice('Too many hidden stashes. Dig one up first!', 2); return; }
+    this.buried.push({ x: +pp.x.toFixed(2), z: +pp.z.toFixed(2), y: +this.floor(pp.x, pp.z).toFixed(2), when: Date.now() });
+    save('acornBuried', this.buried);
+    this.drawMounds();
+    this.setStash(this.stash - 1);
+    this.notice(`Buried for winter · 🌰 ${this.stash} / ${CHEEK_MAX}`, 2);
+    log(`[acorns] buried one: ${this.buried.length} buried`);
+  }
+
+  // what Y and U do now, for the hints under the mode bar ('' hides it: main.js controlHints)
+  hintFor(kind) {
+    if (!this.onFoot(kind === 'bury')) return '';
+    if (kind === 'eat') return this.stash > 0 ? `Eat acorn (${this.stash})` : '';
+    const pp = this.cm.entities.person.position;
+    if (this.moundNear(pp.x, pp.z) >= 0) return this.stash < CHEEK_MAX ? 'Dig up' : '';
+    return this.stash > 0 && this.buried.length < BURIED_MAX ? 'Bury acorn' : '';
+  }
+
+  // the buried acorns' mounds, where they are (one instanced draw)
+  drawMounds() {
+    const m = this.mounds;
+    for (let i = 0; i < BURIED_MAX; i++) {
+      const b = this.buried[i];
+      if (!b) { m.setMatrixAt(i, HIDDEN); continue; }
+      const y = Number.isFinite(b.y) ? b.y : this.floor(b.x, b.z);
+      _q.setFromAxisAngle(_up, (b.when || i) % 6.28);
+      _m.compose(_p.set(b.x, y, b.z), _q, _s.set(1, 1, 1));
+      m.setMatrixAt(i, _m);
+    }
+    m.count = BURIED_MAX;
+    m.instanceMatrix.needsUpdate = true;
+  }
+
+  // n acorns from your cheeks tossed out on the ground around you (a squirrel: grab them again before they go; a person
+  // just loses them)
+  spill(n) {
+    n = Math.min(n, this.stash);
+    if (n <= 0) return 0;
+    this.setStash(this.stash - n);
+    if (!this.active) return n;
+    const pp = this.cm.entities.person.position;
+    let placed = 0;
+    for (let i = SPILL0; i < CAP && placed < n; i++) {
+      if (this.slots[i]) continue;
+      const a = Math.random() * Math.PI * 2, d = 0.9 + Math.random() * 0.9;
+      const x = pp.x + Math.cos(a) * d, z = pp.z + Math.sin(a) * d, floor = this.floor(x, z);
+      this.slots[i] = { x, z, floor, y: floor + 0.5, vy: 2.5, life: ACORN_LIFE, inTree: false, spill: true, fresh: 0.8 };
+      placed++;
+    }
+    return n;
+  }
+
+  // every frame, a squirrel or not: the boost running down, a knockdown spilling your acorns, the Y / U hints
+  always(dt) {
+    const p = this.cm.entities.person;
+    if (p.boost > 0) p.boost = this.cm.activeMode === 'person' ? p.boost - dt : 0;
+    const fallen = !!p.fallen;
+    if (fallen && !this.wasFallen && this.stash > 0) {
+      const n = this.spill(this.stash);
+      this.notice(this.active ? `Ow! You dropped ${n} acorn${n > 1 ? 's' : ''}. Grab them!` : `Ow! You dropped your acorn${n > 1 ? 's' : ''}`, 2.5);
+      log(`[acorns] knocked down: ${n} spilled`);
+    }
+    this.wasFallen = fallen;
+    if ((this.hintAt -= dt) <= 0) {
+      this.hintAt = 0.25;
+      const key = this.hintFor('eat') + '|' + this.hintFor('bury');
+      if (key !== this.hintKey) { this.hintKey = key; this.onChange(); }
+    }
   }
 
   inBox(x, z) { return x >= BOX.minX && x <= BOX.maxX && z >= BOX.minZ && z <= BOX.maxZ; }
@@ -311,6 +495,7 @@ export class AcornPlay {
   }
 
   update(dt) {
+    this.always(dt);
     if (!this.active) return;
     if (this.cm.activeMode !== 'person') { this.quit(); return; }
     // taken somewhere else (the map, a landmark's teleport): a person again there, not pulled back to the Diag
@@ -332,6 +517,7 @@ export class AcornPlay {
         if ((s.regrow -= dt) <= 0) this.growInTree(i, this.acornTrees[Math.floor(Math.random() * this.acornTrees.length)]);
         continue;
       }
+      if (s.fresh > 0) s.fresh -= dt; // (just spilled: not grabbed back the moment it leaves your cheeks)
       if (!s.inTree) {
         // falling out of the tree: down with gravity, a small bounce, then still
         if (s.y > s.floor || s.vy !== 0) {
@@ -340,38 +526,52 @@ export class AcornPlay {
           if (s.y <= s.floor) { s.y = s.floor; s.vy = s.vy < -2 ? -s.vy * 0.3 : 0; }
         }
         s.life -= dt;
-        if (s.life <= 0) { this.drop(i, pp, true); continue; } // gone: another drops somewhere else
+        // gone: another drops somewhere else (one spilled from your cheeks is just gone)
+        if (s.life <= 0) { if (s.spill) this.slots[i] = null; else this.drop(i, pp, true); continue; }
       }
       // picked up: on the ground by how far across, up a tree by how far in every direction (climb to reach it)
       const dx = s.x - pp.x, dz = s.z - pp.z;
       const reach = s.inTree
         ? Math.hypot(dx, s.y - (pp.y + 0.4), dz) < PICKUP_RADIUS
         : dx * dx + dz * dz < PICKUP_RADIUS * PICKUP_RADIUS && Math.abs(s.y - pp.y) < 2;
-      if (reach) { this.pickUp(i); continue; }
+      if (reach && !(s.fresh > 0)) { this.pickUp(i); continue; }
     }
     this.draw(nut, cap);
   }
 
   pickUp(i) {
     const s = this.slots[i];
+    // cheeks full: left where it is (now and then a reminder)
+    if (this.stash >= CHEEK_MAX) {
+      if (!(this.fullSaid > this.t - 4)) { this.fullSaid = this.t; this.notice(`Cheeks full! Bury some (U) or eat one (Y)`, 2); }
+      return;
+    }
     this.count++; this.lap++;
-    log(`[acorns] picked up ${this.lap} / ${TARGET} (${this.count} in all)${s.inTree ? ' (from a tree)' : ''}`);
+    log(`[acorns] picked up ${this.lap} / ${TARGET} (${this.count} in all)${s.inTree ? ' (from a tree)' : ''}${s.spill ? ' (spilled)' : ''}`);
     if (s.inTree) this.slots[i] = { regrow: TREE_REGROW }; // grows back a while later
+    else if (s.spill) this.slots[i] = null;
     else this.drop(i, this.cm.entities.person.position, true);
-    // TODO (step 12): into the inventory
+    this.setStash(this.stash + 1);
     if (this.lap >= TARGET) { this.win(); return; }
     const lines = ['Nom!', 'Got one!', 'Stashed it!', 'Acorn!'];
-    this.notice(`${lines[this.count % lines.length]} ${this.lap} / ${TARGET}`, 2);
+    this.notice(`${lines[this.count % lines.length]} ${this.lap} / ${TARGET} · 🌰 ${this.stash} / ${CHEEK_MAX}`, 2);
   }
 
-  // a dog got to the squirrel (crowd-props.js): it drops an acorn (one off the count toward the next win)
+  // a dog got to the squirrel (crowd-props.js): an acorn spills from its cheeks (grab it back), or, with none in
+  // them, one comes off the count toward the next win
   caught() {
     if (!this.active || this.caughtCool > 0) return;
     this.caughtCool = 3;
+    if (this.stash > 0) {
+      this.spill(1);
+      this.notice(`Woof! A dog caught you and an acorn fell out. Grab it! 🌰 ${this.stash} / ${CHEEK_MAX}`, 2.5);
+      log('[acorns] caught by a dog: one spilled');
+      return;
+    }
     const lost = this.lap > 0;
     if (lost) this.lap--;
     this.notice(lost ? `Woof! A dog caught you and you dropped an acorn. ${this.lap} / ${TARGET}` : 'Woof! A dog caught you!', 2.5);
-    log(`[acorns] caught by a dog${lost ? ', an acorn dropped' : ''}`);
+    log(`[acorns] caught by a dog${lost ? ', an acorn off the count' : ''}`);
   }
 
   // every TARGET acorns: its time, and the best kept; then on to the next TARGET, still a squirrel
@@ -390,7 +590,7 @@ export class AcornPlay {
       const s = this.slots[i];
       // blinking out in its last seconds: shown and hidden about 6 times a second
       const blinkOff = s && !s.inTree && s.life < BLINK_SECS && Math.floor(s.life * 6) % 2 === 1;
-      if (!s || blinkOff) { nut.setMatrixAt(i, HIDDEN); cap.setMatrixAt(i, HIDDEN); continue; }
+      if (!s || s.regrow != null || blinkOff) { nut.setMatrixAt(i, HIDDEN); cap.setMatrixAt(i, HIDDEN); continue; }
       _q.setFromAxisAngle(_up, this.t * 1.5 + i); // a slow turn, so it catches the light
       _m.compose(_p.set(s.x, s.y, s.z), _q, _s.set(1, 1, 1));
       nut.setMatrixAt(i, _m); cap.setMatrixAt(i, _m);

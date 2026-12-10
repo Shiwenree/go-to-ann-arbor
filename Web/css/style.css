@@ -310,6 +310,10 @@ html.mac-window .hud-top-right { top: 58px; }
 .hud-bottom-right {
   right: var(--edge);
   bottom: var(--edge);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
 }
 
 /* Clean view [H]: everything but the toggle itself steps out of the way */
@@ -800,11 +804,16 @@ body.hud-minimized .icon-show {
    ------------------------------------------------------------------------------------------------------------------ */
 .controls-hint {
   display: flex;
-  /* one row, never wrapped: hidden instead below 1240 px or where it would reach the side panels (main.js fitHints) */
+  /* a column on the right over the gauge (index.html .hud-bottom-right), one hint a line, right-aligned; hidden below
+     1240 px or where it would reach the mode bar or the top bar (main.js fitHints) */
+  flex-direction: column;
+  align-items: flex-end;
   flex-wrap: nowrap;
   white-space: nowrap;
-  justify-content: center;
-  gap: 6px 16px;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(12, 13, 15, 0.32);
   font-size: 12px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.88);
@@ -1604,7 +1613,7 @@ body.touch-enabled .hud-bottom-right { display: none; }
 body[data-input="controller"] .pad-only { display: inline-flex; align-self: center; margin: 0 4px; }
 body[data-input="controller"] kbd:not([data-pad]) { display: none; }
 body[data-input="controller"] kbd[data-pad] { min-width: 0; height: auto; padding: 0; background: none; box-shadow: none; font-size: 13px; }
-body[data-input="controller"] .controls-hint { font-size: 13px; gap: 8px 18px; }
+body[data-input="controller"] .controls-hint { font-size: 13px; gap: 8px; }
 
 body.touch-enabled .controls-hint,
 body.touch-enabled .radar,
