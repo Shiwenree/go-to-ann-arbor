@@ -1246,6 +1246,8 @@ async function initApp() {
   const acorns = new AcornPlay({ scene, cm: controllerManager, cameraSystem, notice: (t, secs) => showNotice(t, secs),
     soundOn: () => audioSystem.enabled, trees: () => details.made.treeField?.obstacles?.() || [],
     onChange: () => { getInWords = getInNow(); renderControlHints(controllerManager.activeMode); touchControls.setGetOutWords(getInWords || 'Get in'); } });
+  // (Lamp: the functional test, diag-squirrel/test-squirrel.mjs, reaches the game through this, only with ?squirreltest)
+  if (new URLSearchParams(location.search).has('squirreltest')) window.__diagSquirrel = { acorns, cm: controllerManager, travelBy: (m) => travelBy(m) };
   // the fishing spots on the maps, each a blue fish sign, and found by the map's search (city-map.js); one gone to from
   // the map stands you on it on foot, facing the water (toFishingSpot)
   for (const s of fishing.spotsHere()) {

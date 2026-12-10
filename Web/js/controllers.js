@@ -4053,6 +4053,20 @@ class ThirdPersonControllerManager {
       p.position.x = Math.min(p.bounds.maxX, Math.max(p.bounds.minX, p.position.x));
       p.position.z = Math.min(p.bounds.maxZ, Math.max(p.bounds.minZ, p.position.z));
     }
+    // and the trees' trunks solid at their real girth for it (their colliders are a thin fixed box: a squirrel against
+    // a thick trunk would be inside its bark): p.solidTrunks = [{ x, z, r }], pushed out to the bark plus p.trunkGap
+    if (p.solidTrunks) {
+      const gap = p.trunkGap || 0.4;
+      for (const t of p.solidTrunks) {
+        const dx = p.position.x - t.x, dz = p.position.z - t.z, min = t.r + gap;
+        if (Math.abs(dx) > min || Math.abs(dz) > min) continue;
+        const d = Math.hypot(dx, dz);
+        if (d >= min) continue;
+        const k = d > 1e-4 ? min / d : 0;
+        p.position.x = t.x + (d > 1e-4 ? dx * k : min);
+        p.position.z = t.z + (d > 1e-4 ? dz * k : 0);
+      }
+    }
     // walking into a parked car, leaning on it: it's pushed (pushParked)
     if (this.parkedCars && !p.jumping && (this.keys.forward || 0) > 0.3) this.pushParked(p, sinH, cosH, dt);
 

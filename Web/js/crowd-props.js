@@ -203,7 +203,7 @@ function createDogs(max) {
       // running at a point at its own pace, slowing to stop `stop` short of it
       const runAt = (px, pz, pace, stop) => {
         const dx = px - d.x, dz = pz - d.z, dist = Math.hypot(dx, dz);
-        const v = dist > stop ? pace : 0, a = Math.min(1, dt * 5);
+        const v = Math.max(0, Math.min(pace, (dist - stop) * 2.5)), a = Math.min(1, dt * 9); // easing in as it arrives
         d.vx += ((dist > 1e-3 ? dx / dist * v : 0) - d.vx) * a;
         d.vz += ((dist > 1e-3 ? dz / dist * v : 0) - d.vz) * a;
         d.x += d.vx * dt; d.z += d.vz * dt;

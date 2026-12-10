@@ -35,11 +35,14 @@ const GRAVITY = 9.81;
 // as a squirrel (design §2): faster, and every follow view down at its height (tuned in-game)
 const SQUIRREL_SPEED = 0.75;                                  // times walking's top speed (8.2 m/s → ~6 m/s, a real grey squirrel's dash)
 const SQUIRREL_MAX = 8;                                       // m/s, its pace capped there: an eaten acorn's boost can't push it past
-const SQUIRREL_CHASE = { d: 2.2, h: 0.75, y: -1.05 };         // chaseDistance, chaseHeight, cameraTargetOffset.y (controllers.js p.walkCam)
+const SQUIRREL_CHASE = { d: 2.6, h: 1.2, y: -1.0 };           // chaseDistance, chaseHeight, cameraTargetOffset.y (controllers.js p.walkCam)
 const SQUIRREL_CLIMB_CAM = { d: 3.4, h: 1.1, y: -0.7 };       // up a trunk: further back, so the trunk doesn't fill the view
+const TRUNK_GAP = 0.55;                                       // m from the bark the squirrel's middle stops (its nose just short of it)
 const CLIMB_REACH = 0.7;                                      // m past the trunk's side that F climbs it (the trunk stops you ~0.5 m off)
 const SQUIRREL_ACTION = { side: 0.5, back: 1.4, y: 0.25, minY: 0.2, lookY: 0.35 }; // Low-Angle Action (cameras.js)
-const SQUIRREL_POV = { z: 0.35, y: 0.42 };                    // First-Person: a squirrel's eyes (cameras.js)
+const SQUIRREL_POV = { z: -0.1, y: 0.42 };                    // First-Person: a squirrel's eyes (cameras.js), kept back far
+                                                              // enough that the bark it's against is past the camera's near plane (0.35 m)
+const SQUIRREL_POV_CLIMB = { z: -0.8, y: 0.35 };              // up a trunk: the eye back off the bark, not inside the trunk
 
 // the acorn, a little bigger than life so it reads from the walking camera: a nut and its cap
 const NUT_R = 0.09;
@@ -235,6 +238,9 @@ export class AcornPlay {
     if (!this.squirrel) this.squirrel = buildSquirrel();
     this.scene.add(this.squirrel.root);
     p.squirrelBody = { place: (pl, dt) => this.placeSquirrel(pl, dt) };
+    // the trunks solid at their real girth (controllers.js): the squirrel stops at the bark, not inside it
+    p.solidTrunks = this.trees;
+    p.trunkGap = TRUNK_GAP;
     // the walkers' dogs chase it (crowd-props.js)
     this.chaseTarget = { x: p.position.x, z: p.position.z, speed: 0, up: false };
     dogChase.target = this.chaseTarget;
@@ -247,7 +253,7 @@ export class AcornPlay {
   becomePerson(p) {
     if (p.climbing) this.cm.leaveTrunk(p, false); // never left up a tree
     delete p.walkCam; delete p.actionCam; delete p.pov; delete p.speedScale; delete p.speedCap;
-    delete p.squirrel; delete p.bounds; delete p.squirrelBody;
+    delete p.squirrel; delete p.bounds; delete p.squirrelBody; delete p.solidTrunks; delete p.trunkGap;
     dogChase.target = null; dogChase.onCatch = null;
     this.squirrel?.root.removeFromParent();
   }
@@ -299,6 +305,9 @@ export class AcornPlay {
     // the tail sways when still, and streams out behind (lower, further back) when running
     sq.tail.rotation.x = -0.15 * Math.sin(this.t * 2.5) * (1 - run) - 0.55 * run;
     sq.tail.rotation.z = 0.12 * Math.sin(this.t * 1.7) * (1 - run);
+    // the town's scene doesn't work out its objects' world matrices each frame (main.js: matrixWorldAutoUpdate off
+    // once it's built), so what moves updates its own, as the player's car, bike and boat do (controllers.js)
+    sq.root.updateMatrixWorld(true);
   }
 
   update(dt) {
@@ -310,6 +319,7 @@ export class AcornPlay {
     this.t += dt;
     const p = this.cm.entities.person, pp = p.position;
     p.walkCam = p.climbing ? SQUIRREL_CLIMB_CAM : SQUIRREL_CHASE;
+    p.pov = p.climbing ? SQUIRREL_POV_CLIMB : SQUIRREL_POV;
     const ct = this.chaseTarget;
     ct.x = pp.x; ct.z = pp.z; ct.speed = Math.abs(p.speed || 0); ct.up = !!p.climbing;
     if (this.caughtCool > 0) this.caughtCool -= dt;

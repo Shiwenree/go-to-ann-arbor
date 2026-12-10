@@ -142,6 +142,13 @@ The step-by-step build plan for [`design.md`](design.md). Each step lists what t
 - **Climbing (step 10):** F at a trunk (within 0.7 m of its side) climbs (`acorns.pressF()`). Forward goes up, back goes down, ←/→ go round the trunk, and F or Space jumps off. Coming all the way down steps you off. This is handled by `controllers.js` `climbStep()` and `leaveTrunk()`. The squirrel turns head-up on the trunk, and the Chase camera pulls back to `SQUIRREL_CLIMB_CAM`.
 - **Dogs (10b):** walkers' dogs (`crowd-props.js` `dogChase`) chase a running squirrel within 9 m, at 6.8 m/s, for up to 7 s, and at most 35 m from their owner. Up a tree you're safe, and the dog waits at the foot. If it catches you, you lose an acorn from the count toward the next win. Then it goes back to its owner and rests for 20 s. While you're a squirrel, more walkers near the Diag have dogs (`pedestrian-system.js` `dressFor`).
 
+- **Squirrel visible (fix):** the town's scene stops working out world matrices on its own once it's built (`main.js`: `scene.matrixWorldAutoUpdate = false`). Every moving model updates its own each frame, and the squirrel didn't, so it was drawn at the world origin. `placeSquirrel()` now calls `root.updateMatrixWorld(true)`.
+- **Solid trees (fix):** tree colliders are a thin fixed box whatever the trunk's girth, so a squirrel could end up inside a thick trunk, and First-Person could see through it. Trunks now push the squirrel out to the bark plus 0.55 m (`p.solidTrunks`, `p.trunkGap` in `controllers.js`). The First-Person eye sits back (z -0.1, or -0.8 on a trunk), so the bark stays beyond the camera's 0.35 m near plane. The Chase camera is higher (d 2.6, h 1.2), so the tail doesn't fill the view.
+- **Dogs** ease to a stop where they're heading, so one waiting under a tree stops 1.3 m off instead of sliding into it.
+
+## Functional test
+`node diag-squirrel/test-squirrel.mjs` (with `Web/` served on :8000) opens the app in headless Chrome with `?squirreltest` and plays through: mode bar, walls, pace cap, pickups, an acorn expiring, climbing up and down, a win, dogs chasing and waiting under a tree, being caught, Walk, and Drive. It checks the game's state, not how it looks. **34 / 34 pass** (2026-12-10).
+
 ## 12. Inventory (cheeks), knockdown spill
 - `stash` (max 5), saved as `acornStash`. Full cheeks block pickup. Getting knocked down spills them as ground acorns (design §2c).
 
