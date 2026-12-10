@@ -712,18 +712,20 @@ class CameraSystem {
       }
 
       case 'action': {
-        const sideOffset = entity.type === 'car' ? 2.65 : (entity.type === 'helicopter' ? 4.2 : 0.95);
-        const backDist = (entity.type === 'car' ? 3.6 : (entity.type === 'helicopter' ? 8.5 : 2.8)) + speedLag;
-        const lowY = entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92;
+        // (Diag Squirrel, acorn-play.js: the player as a squirrel sets its own, lower: entity.actionCam)
+        const ac = entity.actionCam;
+        const sideOffset = ac ? ac.side : entity.type === 'car' ? 2.65 : (entity.type === 'helicopter' ? 4.2 : 0.95);
+        const backDist = (ac ? ac.back : entity.type === 'car' ? 3.6 : (entity.type === 'helicopter' ? 8.5 : 2.8)) + speedLag;
+        const lowY = ac ? entity.position.y + ac.y : entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92;
 
         desiredPos.set(
           entity.position.x - Math.sin(ahead) * backDist + Math.cos(ahead) * sideOffset,
-          Math.max(floorUnder(entity.position.x, entity.position.z, entity.position.y) + 0.55, lowY),
+          Math.max(floorUnder(entity.position.x, entity.position.z, entity.position.y) + (ac ? ac.minY : 0.55), lowY),
           entity.position.z - Math.cos(ahead) * backDist - Math.sin(ahead) * sideOffset
         );
         desiredLook.set(
           entity.position.x + Math.sin(ahead) * 3.2,
-          entity.position.y + 1.05,
+          entity.position.y + (ac ? ac.lookY : 1.05),
           entity.position.z + Math.cos(ahead) * 3.2
         );
         break;
@@ -745,6 +747,10 @@ class CameraSystem {
           // (a canoe's paddler sits at its stern, a rowboat's rower faces back: the eye just behind their head)
           fwdOffset = entity.pov ? entity.pov.z : entity.boat === 'motorboat' ? -0.25 : -0.05;
           eyeY = entity.pov ? entity.pov.y : entity.boat === 'motorboat' ? 1.36 : 0.98;
+        } else if (entity.pov) {
+          // (Diag Squirrel, acorn-play.js: the player as a squirrel sees from a squirrel's eyes)
+          fwdOffset = entity.pov.z;
+          eyeY = entity.pov.y;
         }
 
         desiredPos.set(

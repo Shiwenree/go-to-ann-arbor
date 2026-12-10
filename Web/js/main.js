@@ -45,6 +45,7 @@ import { TIER, XBOX, QUALITY_CHOOSABLE, qualityChoice, setQualityChoice } from '
 import { FILLS, fillWindow, stageSize, RENDER_SCALE } from './stage.js';
 import { GolfPlay } from './golf-play.js';
 import { FishingPlay } from './fishing-play.js';
+import { AcornPlay, DIAG_START } from './acorn-play.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { createSecondPlayer, createSplitView } from './split-screen.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
@@ -1240,6 +1241,11 @@ async function initApp() {
   // fishing at the town's fishing spots: from one on foot, Fish (fishing-play.js)
   const fishing = new FishingPlay({ scene, cm: controllerManager, cameraSystem, notice: (t, secs) => showNotice(t, secs), splash: waterSplash,
     soundOn: () => audioSystem.enabled, onChange: () => { getInWords = getInNow(); renderControlHints(controllerManager.activeMode); touchControls.setGetOutWords(getInWords || 'Get in'); } });
+  // Diag Squirrel, a mode on the mode bar (acorn-play.js, beSquirrel): the player as a squirrel on the Diag; the acorns
+  // drop from the trees the town has planted there (the tree field's trunks)
+  const acorns = new AcornPlay({ scene, cm: controllerManager, cameraSystem, notice: (t, secs) => showNotice(t, secs),
+    soundOn: () => audioSystem.enabled, trees: () => details.made.treeField?.obstacles?.() || [],
+    onChange: () => { getInWords = getInNow(); renderControlHints(controllerManager.activeMode); touchControls.setGetOutWords(getInWords || 'Get in'); } });
   // the fishing spots on the maps, each a blue fish sign, and found by the map's search (city-map.js); one gone to from
   // the map stands you on it on foot, facing the water (toFishingSpot)
   for (const s of fishing.spotsHere()) {
@@ -1581,8 +1587,9 @@ async function initApp() {
   const elControlsHint = document.getElementById('hud-controls-hint');
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, {
     onCycleMode: (step) => {
-      const modes = ['person', 'car', 'cyclist', 'helicopter', 'kayak'];
-      travelBy(modes[(modes.indexOf(controllerManager.activeMode) + step + modes.length) % modes.length]);
+      const modes = ['person', 'car', 'cyclist', 'helicopter', 'kayak', 'squirrel'];
+      const now = acorns.active ? 'squirrel' : controllerManager.activeMode;
+      travelBy(modes[(modes.indexOf(now) + step + modes.length) % modes.length]);
     },
     onCycleCamera: cycleCamera,
     onGetInOut: getInOrOut,
@@ -1694,6 +1701,7 @@ async function initApp() {
     if (p.onBus) return 'Get off';
     if (golf.active) return 'Stop golfing';
     if (fishing.active) return 'Stop fishing';
+    if (acorns.active) return ''; // a squirrel gets into nothing (it leaves by the mode bar)
     if (p.swing) return 'Jump off';
     if (!p.sitting && teeToPlay(p) >= 0) return 'Play golf';
     if (!p.sitting && spotToFish(p) >= 0) return 'Fish';
@@ -1848,15 +1856,17 @@ async function initApp() {
   function showMode(mode) {
     touchControls.setMode(controllerManager.activeMode);
     gamepadControls.reset();
+    // (on foot as the Diag's squirrel, the mode bar shows Squirrel: acorn-play.js)
+    const shown = mode === 'person' && acorns.active ? 'squirrel' : mode;
     modeButtons.forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
+      btn.classList.toggle('active', btn.getAttribute('data-mode') === shown);
     });
     document.body.dataset.mode = mode;
     placeModeIndicator();
     // the touch bar's first button shows how the player travels now, its list which one
-    const modeIcon = document.querySelector(`#mode-switch [data-mode="${mode}"] use`)?.getAttribute('href');
+    const modeIcon = document.querySelector(`#mode-switch [data-mode="${shown}"] use`)?.getAttribute('href');
     if (modeIcon) document.querySelector('#cb-mode use')?.setAttribute('href', modeIcon);
-    document.querySelectorAll('.pop-mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+    document.querySelectorAll('.pop-mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === shown));
     const ent = controllerManager.getActiveEntity();
     if (elMode) setDialName(ent.label);
     jumpOut = false;
@@ -1865,8 +1875,34 @@ async function initApp() {
 
   // 1 to 5 (the mode buttons, the bumpers): another way of getting around starts at its own view of the city, unless
   // it's already close by (the car the player just stepped out of), when the player simply takes it
+  // Diag Squirrel on the mode bar: straight to the middle of the Diag on foot, facing up the walk to the library, and
+  // a squirrel there (acorn-play.js); any other mode turns them back into a person first (travelBy)
+  function beSquirrel() {
+    const cm = controllerManager;
+    if (acorns.active) return;
+    if (golf.active) golf.quit();
+    if (fishing.active) fishing.quit();
+    endChampionFlyover();
+    if (cm.activeMode !== 'person') selectMode('person');
+    const p = cm.entities.person;
+    if (p.sitting) cm.standUp();
+    if (p.swing) cm.leaveSwing();
+    cm.dropChute();
+    p.fallen = null;
+    p.riding = null;
+    cm.teleportActiveTo(DIAG_START.x, DIAG_START.z, DIAG_START.heading, null);
+    touchControls.reset();
+    gamepadControls.reset();
+    cameraSystem.resetForTeleport();
+    selectCamera('chase', true);
+    acorns.start();
+    showMode('person');
+  }
   function travelBy(mode) {
     const cm = controllerManager;
+    if (mode === 'squirrel') { beSquirrel(); return; }
+    // (from the squirrel, any other way of getting around: a person again first, where they are)
+    if (acorns.active) { acorns.quit(); if (mode === 'person') { showMode('person'); return; } }
     if (mode === 'car' && GROUND_KINDS.has(cm.entities.car.machine) && !airportPart.made.groundHeld) retakeGround();
     if (mode === cm.activeMode || !cm.entities[mode]) { selectMode(mode); return; }
     // out of a car on the move or the helicopter in the air: on foot as F does it (thrown out, or a jump); into
@@ -1895,6 +1931,7 @@ async function initApp() {
     // with it)
     if (golf.active) golf.quit();
     if (fishing.active) fishing.quit();
+    if (acorns.active) acorns.quit();
     p.fallen = null;
     // (and the computer judged afresh: see watchWork)
     save('slowWork', null);
@@ -2160,6 +2197,8 @@ async function initApp() {
     // golf: from a tee, a round; while playing, stopped
     if (was === 'person' && golf.active) { golf.quit(); return; }
     if (was === 'person' && fishing.active) { fishing.quit(); return; }
+    // Diag Squirrel: a squirrel gets into nothing (it climbs trees: design §2b); it leaves by the mode bar
+    if (was === 'person' && acorns.active) return;
     if (was === 'person' && !p.sitting && !p.swing && !p.fallen && !p.chute && !p.onBus) {
       const tee = teeToPlay(p);
       if (tee >= 0) { golf.start(tee); return; }
@@ -3508,6 +3547,7 @@ async function initApp() {
     gamepadControls.update(dt);
     golf.update(dt);
     fishing.update(dt);
+    acorns.update(dt);
     // the playground swings: those ridden or still swinging, and the empty ones near a player swaying in the wind
     if (controllerManager.swings) {
       swingFoci[0] = controllerManager.entities.person.position;

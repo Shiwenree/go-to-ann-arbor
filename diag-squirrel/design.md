@@ -2,6 +2,8 @@
 
 **Goal:** You're a squirrel on the Diag. Run around, grab acorns, and win once you've collected enough. Invisible walls keep you on the Diag. The acorns you collect go into an inventory you keep after the game. You can eat them for a speed boost, as a human or a squirrel, or bury them and dig them up later. Acorns drop from the Diag's trees and don't last long on the ground, and more of them are up in the trees, so you climb for them and bury what you want to keep.
 
+**Decided (2026-12-10): a mode, not a mini-game, on the mode bar.** A **Squirrel** button sits next to Walk, Drive, Cycle, Fly and Paddle. It takes you straight to the middle of the Diag as a squirrel, and you stay one until you pick another mode. The F-at-the-M start described below was replaced by this. Every 10 acorns is a win with its time, and play carries on. Where this doc says "round", read "while you're a squirrel". See implementation.md step 11.
+
 **Deadline:** today at 4:30 PM. Everything below is split into **Core** (must ship) and **Stretch** (only if there's time left).
 
 ---
@@ -181,10 +183,10 @@ Add the group to the scene in `start()`. Remove it and dispose its geometry and 
 ## 2b. Trees and climbing (Core)
 
 ### Which trees
-- **First choice: the app's real tree data.** `REAL_TREES` is a flat `[x0, z0, x1, z1, …]` array, with `REAL_TREE_HEIGHTS` alongside it in metres (0 if not known), from `Web/js/tree-geodata.js`. In the constructor or `start()`, keep only the trees inside the Diag box. That's a short list: `this.trees = [{ x, z, h }]`.
-- **⚠ Check this first (5 min).** That data is the **City** of Ann Arbor's street trees. The Diag is **University** land, so it may have few or no trees in it. Log `this.trees.length` on the first run, and walk around to see whether the positions match the trunks drawn on screen.
-- **Fallback if it's empty or doesn't match:** stand at the trunk of ~8–10 trees on the Diag, log `person.position` at each, and paste them in as `const DIAG_TREES = [{ x, z, h: 12 }, …]`. That's about 10 minutes and always works.
-- **Sizes:** the trunk radius isn't in the data, so use `TRUNK_R = 0.4`. Use `h` if known, otherwise 12 m.
+- **Use the trees the app draws:** `details.made.treeField.obstacles()` (`Web/js/trees.js` ~line 1733 and ~1891). It lists every planted trunk as `{ x, z, r, kind: 'tree', trunk, height }`, and those trunks are already solid to the player. `main.js` passes it to `AcornPlay` as `trees: () => …`, and `findTrees()` keeps the ones inside the Diag box. On phones the tree field is streamed, so the list only has trees near the camera, which is fine because the player is on the Diag.
+- **Not `REAL_TREES`:** checked on 2026-12-10 by decoding `tree-geodata.bin.gz`. The City's street-tree survey has **0 trees within 90 m of the Diag M**, since it's University land. The Diag's trees come from the canopy fill and park layouts in `street-details.js`.
+- **Fallback:** if `findTrees()` finds none, ground acorns appear at random spots in the box, and no acorns go up in trees.
+- **Sizes:** trunk radius is `trunk` (or `r`), and height is `height`, otherwise 12 m.
 
 ### Climbing
 - **Starting:** within `CLIMB_REACH` (1.2 m) of a trunk, on foot and on the ground, the F hint reads **"Climb"**. Press F to start. **F handler order:** while the game is running, "Climb" (and "Jump off" when already climbing) comes **before** "Stop collecting", so F at a tree climbs instead of quitting. Quit is still F anywhere away from a tree, or getting into anything.
@@ -292,11 +294,11 @@ import * as THREE from 'three/webgpu';
 import { save, load } from '../lamp-game.js';
 
 export class AcornPlay {
-  constructor({ scene, cm, cameraSystem, notice, soundOn, onChange }) {
+  constructor({ scene, cm, cameraSystem, notice, soundOn, onChange, trees }) {
     this.scene = scene; this.cm = cm; this.cameraSystem = cameraSystem;
     this.notice = notice; this.soundOn = soundOn; this.onChange = onChange;
     this.active = false;
-    this.trees = [];                          // [{ x, z, h }] on the Diag (§2b): REAL_TREES in the box, or DIAG_TREES
+    this.trees = [];                          // [{ x, z, r, h }] on the Diag (§2b): the drawn trees' trunks in the box
     this.acorns = [];                         // { mesh, x, y, z, vy, life, inTree } for this round
     this.count = 0;                           // this round's pickups
     this.t = 0;                               // seconds since start
@@ -416,7 +418,7 @@ Roughly in order of value for time spent:
 |---|---|---|
 | 1 | Create `acorn-play.js` with the constructor, `start`, `quit`, and an empty `update` | 15 min |
 | 2 | Wire into `main.js`: construct, `update(dt)`, F to start/stop **before the vehicle checks**, F label | 20 min |
-| 3 | Trees: load the Diag's trees from `REAL_TREES` and check them in-game. **If empty or wrong, hand-place `DIAG_TREES`** | 15 min |
+| 3 | Trees: the Diag's trunks from `treeField.obstacles()`, check them in-game | 15 min |
 | 4 | Spawn acorns: ground ones dropped near trees (falling animation), tree ones in the branches, at `cm.personFloor()` | 25 min |
 | 5 | Pickup and count with `notice`; ground acorns' lifetime, blink and respawn | 20 min |
 | 6 | Invisible walls: `p.bounds` clamp in `controllers.js`, then tune the box in-game | 20 min |

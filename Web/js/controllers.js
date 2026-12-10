@@ -3212,7 +3212,7 @@ class ThirdPersonControllerManager {
         h.updateMatrixWorld(true);
         placeEarbuds(p.earbuds, p.rig, this.earbuds && !h.isMesh); // not under a helmet
         if (p.cap) { p.cap.removeFromParent(); p.cap = null; }
-      } else if (!p.riding && !p.onBus && (this.activeMode === 'person' || dx * dx + dz * dz <= maxDistSq)) {
+      } else if (!p.riding && !p.onBus && !p.squirrel && (this.activeMode === 'person' || dx * dx + dz * dz <= maxDistSq)) {
         p._charHidden = false;
         if (p.mesh) p.mesh.visible = true;
         const groundY = this.personFloor(p.position.x, p.position.z);
@@ -4012,8 +4012,9 @@ class ThirdPersonControllerManager {
     }
     // in water over their head they swim: slower, turning slower, held at the surface; out where it's shallow again
     const swimming = !!p.swimming;
-    const maxSpeed = swimming ? 2.6 : 8.2;
-    const turnRate = swimming ? 1.7 : 2.6;
+    // (Diag Squirrel, acorn-play.js: a squirrel runs faster and turns quicker, and an eaten acorn's boost on top)
+    const maxSpeed = (swimming ? 2.6 : 8.2) * (p.speedScale || 1) * (p.boost > 0 ? p.boostScale || 1 : 1);
+    const turnRate = (swimming ? 1.7 : 2.6) * (p.speedScale ? 1.4 : 1);
 
     let targetSpeed = 0;
     if (this.keys.forward) targetSpeed = maxSpeed * this.keys.forward;
@@ -4039,6 +4040,12 @@ class ThirdPersonControllerManager {
     p.position.x = nextX;
     p.position.z = nextZ;
     this.resolveHorizontalCollision(p.position, 0.48, null, p);
+    // Diag Squirrel's invisible walls (acorn-play.js): kept in the box, and the speed lost against it below as against
+    // a wall
+    if (p.bounds) {
+      p.position.x = Math.min(p.bounds.maxX, Math.max(p.bounds.minX, p.position.x));
+      p.position.z = Math.min(p.bounds.maxZ, Math.max(p.bounds.minZ, p.position.z));
+    }
     // walking into a parked car, leaning on it: it's pushed (pushParked)
     if (this.parkedCars && !p.jumping && (this.keys.forward || 0) > 0.3) this.pushParked(p, sinH, cosH, dt);
 
